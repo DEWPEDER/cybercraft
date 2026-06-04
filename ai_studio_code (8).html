@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>CycleCraft AI 6.0</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;600;800&display=swap');
+        :root { --primary: #4ade80; --bg: #050505; }
+        body { font-family: 'Plus Jakarta Sans', sans-serif; background: var(--bg); color: white; overflow: hidden; height: 100vh; }
+        .glass { background: rgba(15, 15, 20, 0.95); backdrop-filter: blur(25px); border: 1px solid rgba(255, 255, 255, 0.1); }
+        #webcam { object-fit: cover; width: 100%; height: 100%; position: absolute; }
+        .bottom-sheet { transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1); z-index: 100; max-height: 90vh; overflow-y: auto; }
+        .craft-content { max-height: 0; overflow: hidden; transition: all 0.4s ease-in-out; opacity: 0; }
+        .expanded .craft-content { max-height: 600px; opacity: 1; padding-top: 1rem; }
+        .expanded .arrow-icon { transform: rotate(180deg); color: var(--primary); }
+        .shutter-btn { width: 75px; height: 75px; background: white; border-radius: 50%; border: 4px solid rgba(255,255,255,0.2); transition: transform 0.1s; }
+        .shutter-btn:active { transform: scale(0.9); }
+    </style>
+</head>
+<body class="flex flex-col">
+
+    <div id="loader" class="fixed inset-0 bg-black z-[1000] flex flex-col items-center justify-center text-center px-10">
+        <div class="w-12 h-12 border-2 border-green-400 border-t-transparent rounded-full animate-spin mb-6"></div>
+        <p class="text-[10px] font-black tracking-[0.3em] text-green-400 uppercase">Calibrating Specialized Vision</p>
+    </div>
+
+    <!-- MAIN CAMERA VIEW -->
+    <main class="flex-1 relative overflow-hidden">
+        <video id="webcam" autoplay playsinline muted></video>
+        
+        <!-- HUD RADAR -->
+        <div class="absolute top-20 w-full px-6 flex justify-center z-30">
+            <div class="glass px-5 py-3 rounded-full border border-green-500/30 flex items-center gap-3">
+                <span class="w-2 h-2 bg-green-400 rounded-full animate-pulse shadow-[0_0_10px_#4ade80]"></span>
+                <p class="text-[10px] font-black uppercase text-green-400 tracking-widest">
+                    AI RADAR: <span id="radar-text" class="text-white">INIT...</span>
+                </p>
+            </div>
+        </div>
+
+        <button onclick="capture()" class="absolute bottom-10 left-1/2 -translate-x-1/2 shutter-btn flex items-center justify-center z-30">
+            <div class="w-14 h-14 bg-black rounded-full flex items-center justify-center">
+                <i class="fa-solid fa-expand text-white text-xl"></i>
+            </div>
+        </button>
+    </main>
+
+    <!-- RESULT SHEET -->
+    <div id="sheet" class="fixed bottom-0 w-full glass rounded-t-[40px] p-8 translate-y-full bottom-sheet no-scrollbar">
+        <div class="w-12 h-1.5 bg-white/10 rounded-full mx-auto mb-8"></div>
+        
+        <!-- PHASE 1: CONFIRM -->
+        <div id="confirm-ui">
+            <p class="text-green-400 font-bold text-[10px] uppercase tracking-widest mb-2">Item Identified</p>
+            <h2 id="item-name" class="text-4xl font-black italic uppercase tracking-tighter mb-4 leading-none">Scanning...</h2>
+            <p class="text-zinc-500 text-sm mb-10 leading-relaxed">I have analyzed the item. Would you like to see modern DIY projects you can create with this material?</p>
+            
+            <div class="flex gap-4">
+                <button onclick="renderCrafts()" class="flex-1 bg-white text-black h-16 rounded-2xl font-black uppercase text-sm tracking-tight active:scale-95 transition">See Projects</button>
+                <button onclick="closeSheet()" class="px-8 bg-white/5 rounded-2xl font-bold uppercase text-[10px] tracking-widest border border-white/10">Back</button>
+            </div>
+        </div>
+
+        <!-- PHASE 2: CRAFT LIST -->
+        <div id="crafts-ui" class="hidden">
+            <div class="flex justify-between items-center mb-8">
+                <h3 class="text-xl font-black italic uppercase tracking-tight">AI Craft Guides</h3>
+                <button onclick="closeSheet()" class="w-10 h-10 bg-white/5 rounded-full flex items-center justify-center border border-white/10">
+                    <i class="fa-solid fa-xmark text-sm"></i>
+                </button>
+            </div>
+            <div id="craft-list" class="space-y-4 pb-10"></div>
+        </div>
+    </div>
+
+    <script>
+        let model;
+        let lastGuess = "";
+        let isRadarActive = true;
+        const video = document.getElementById('webcam');
+
+        // IMPROVED COMPREHENSIVE DICTIONARY
+        const dictionary = {
+            'can tab': {
+                triggers: ['hook', 'pin', 'tab', 'opener', 'chain', 'metal'],
+                crafts: [
+                    { title: "Tab Chain Jewelry", desc: "Interlink tabs to create industrial-style necklaces, bracelets, or even belts.", img: "https://images.unsplash.com/photo-1611085583191-a3b1a6a25817?w=500" },
+                    { title: "Can Tab Lamp Shade", desc: "Weave hundreds of tabs together for a metallic, light-refracting lamp shade.", img: "https://images.unsplash.com/photo-1534073828943-f801091bb18c?w=500" },
+                    { title: "Fishing Lure", desc: "Use the shiny surface and hook-like shape to create effective survival fishing lures.", img: "https://images.unsplash.com/photo-1544434261-26c79a957827?w=500" }
+                ]
+            },
+            'bottle cap': {
+                triggers: ['cork', 'stopper', 'cap', 'lid', 'disk', 'disk', 'pill', 'lens cap'],
+                crafts: [
+                    { title: "Mosaic Tabletop", desc: "Arrange caps by color to create an artistic waterproof surface for tables.", img: "https://images.unsplash.com/photo-1513519245088-0e12902e35ca?w=500" },
+                    { title: "Tea Light Floating Candle", desc: "Metal caps make perfect floating vessels for small beeswax candles.", img: "https://images.unsplash.com/photo-1541123437800-1bb1317badc2?w=500" },
+                    { title: "Cap Wall Clock", desc: "Use 12 caps of different colors to represent the hours on a minimal wall clock.", img: "https://images.unsplash.com/photo-1563861826100-9cb868fdbe1c?w=500" }
+                ]
+            },
+            'plastic bottle': {
+                triggers: ['bottle', 'beaker', 'vial', 'water', 'shampoo', 'soap', 'container'],
+                crafts: [
+                    { title: "Self-Watering Planter", desc: "Cut the bottle in half to create a wicking system for indoor herbs.", img: "https://images.unsplash.com/photo-1585336261022-69c66d11628c?w=500" },
+                    { title: "Vertical Garden Wall", desc: "String bottles together horizontally to grow succulents in small spaces.", img: "https://images.unsplash.com/photo-1592150621344-22d55de05bcc?w=500" },
+                    { title: "Zipped Storage Pod", desc: "Glue two bottle bottoms to a zipper for a waterproof travel container.", img: "https://images.unsplash.com/photo-1591123120675-6f7f1aae0e5b?w=500" }
+                ]
+            },
+            'cardboard': {
+                triggers: ['box', 'carton', 'envelope', 'paper', 'slate', 'tile', 'cardboard'],
+                crafts: [
+                    { title: "Geometric Wall Art", desc: "Cut cardboard into triangles and paint with metallic paint for 3D decor.", img: "https://images.unsplash.com/photo-1505932794465-147d1f1b2c97?w=500" },
+                    { title: "Desktop Organizer", desc: "Create slot-together dividers for your pens and tech cables.", img: "https://images.unsplash.com/photo-1596464716127-f2a82984de30?w=500" },
+                    { title: "Phone Stand", desc: "A simple angled cut creates a sturdy, eco-friendly stand for video calls.", img: "https://images.unsplash.com/photo-1586105251261-72a756497a11?w=500" }
+                ]
+            }
+        };
+
+        async function init() {
+            model = await mobilenet.load();
+            const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+            video.srcObject = s;
+            document.getElementById('loader').remove();
+            setInterval(updateRadar, 800);
+        }
+
+        async function updateRadar() {
+            if(!isRadarActive) return;
+            const predictions = await model.classify(video);
+            lastGuess = predictions[0].className.split(',')[0].toLowerCase();
+            document.getElementById('radar-text').innerText = lastGuess;
+        }
+
+        function capture() {
+            isRadarActive = false;
+            let identifiedKey = null;
+
+            // Search Dictionary for a match
+            for(let [key, data] of Object.entries(dictionary)) {
+                if(data.triggers.some(t => lastGuess.includes(t))) {
+                    identifiedKey = key;
+                    break;
+                }
+            }
+
+            // Fallback: If no match, use exactly what the radar saw
+            window.currentSelection = identifiedKey || 'General Upcycling';
+            window.radarLabel = lastGuess;
+
+            document.getElementById('item-name').innerText = identifiedKey ? identifiedKey : lastGuess;
+            document.getElementById('sheet').style.transform = "translateY(0)";
+        }
+
+        function renderCrafts() {
+            document.getElementById('confirm-ui').classList.add('hidden');
+            document.getElementById('crafts-ui').classList.remove('hidden');
+            const list = document.getElementById('craft-list');
+            
+            // Get Crafts from dictionary or generate a generic one
+            const projects = dictionary[window.currentSelection] 
+                ? dictionary[window.currentSelection].crafts 
+                : [
+                    { title: `Modern ${window.radarLabel} Decor`, desc: "Clean the item and use it as a base for a minimalist sculpture.", img: "https://images.unsplash.com/photo-1513519245088-0e12902e35ca?w=500" },
+                    { title: "Eco-Friendly Organizer", desc: "Repurpose the container shape for small office supplies.", img: "https://images.unsplash.com/photo-1586762523044-83f085177d43?w=500" }
+                ];
+
+            list.innerHTML = projects.map((c, i) => `
+                <div class="glass p-6 rounded-[28px] border border-white/5 overflow-hidden" id="card-${i}">
+                    <div class="flex items-center justify-between cursor-pointer" onclick="toggleCard(${i})">
+                        <div class="flex items-center gap-4">
+                            <div class="w-10 h-10 bg-green-400 text-black rounded-2xl flex items-center justify-center font-bold">
+                                <i class="fa-solid fa-lightbulb"></i>
+                            </div>
+                            <p class="font-bold text-lg tracking-tight">${c.title}</p>
+                        </div>
+                        <i class="fa-solid fa-chevron-down arrow-icon transition-all duration-300 text-zinc-600"></i>
+                    </div>
+                    <div class="craft-content">
+                        <img src="${c.img}" class="w-full h-44 object-cover rounded-[20px] mb-4 shadow-xl">
+                        <p class="text-zinc-400 text-sm leading-relaxed mb-6">${c.desc}</p>
+                        <button class="w-full py-4 bg-white text-black rounded-xl font-bold text-xs uppercase tracking-widest">Full Tutorial</button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function toggleCard(index) {
+            const card = document.getElementById(`card-${index}`);
+            const isExpanded = card.classList.contains('expanded');
+            
+            // Close all other open cards (Accordion style)
+            document.querySelectorAll('.expanded').forEach(el => el.classList.remove('expanded'));
+            
+            if(!isExpanded) {
+                card.classList.add('expanded');
+                // Scroll into view if it's near the bottom
+                setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'center' }), 300);
+            }
+        }
+
+        function closeSheet() {
+            document.getElementById('sheet').style.transform = "translateY(100%)";
+            setTimeout(() => {
+                document.getElementById('confirm-ui').classList.remove('hidden');
+                document.getElementById('crafts-ui').classList.add('hidden');
+                isR
